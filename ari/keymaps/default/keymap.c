@@ -83,7 +83,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         //|--------+--------+--------+--------+--------+--------|                    |--------+--------+--------+--------+--------+--------|
         XXXXXXX, OS_GUI, OS_ALT, OSM_SFT, OS_CTRL, K_LANG, XXXXXXX, OS_CTRL, OS_SHFT, OS_ALT, OS_GUI, XXXXXXX,
         //|--------+--------+--------+--------+--------+--------|                    |--------+--------+--------+--------+--------+--------|
-        XXXXXXX, XXXXXXX, XXXXXXX, CW_TOGG, K_TAB_L, K_TAB_R, NUMWORD, KC_APP, XXXXXXX, XXXXXXX, XXXXXXX, XXXXXXX,
+        XXXXXXX, K_C_INS, XXXXXXX, CW_TOGG, K_TAB_L, K_TAB_R, NUMWORD, KC_APP, XXXXXXX, XXXXXXX, XXXXXXX, XXXXXXX,
         //|--------+--------+--------+--------+--------+--------+--------|  |--------+--------+--------+--------+--------+--------+--------|
         _______, _______, _______, _______, _______, _______
 
@@ -103,14 +103,14 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
     [_NAV] = LAYOUT( // QK_REP
                      //,-----------------------------------------------------.                    ,-----------------------------------------------------.
-        _______, KC_DEL, XXXXXXX, KC_UNDS, KC_PLUS, KC_PGUP, LLOCK, K_BACK, K_FORW, KC_BSLS, KC_PIPE, XXXXXXX,
+        _______, KC_DEL, K_SHRINK, KC_UNDS, KC_PLUS, KC_PGUP, LLOCK, K_BACK, K_FORW, KC_BSLS, KC_PIPE, XXXXXXX,
         //|--------+--------+--------+--------+--------+--------|                    |--------+--------+--------+--------+--------+--------|
         _______, OSM_GUI, OSM_ALT, OSM_SFT, OSM_LCTL, KC_PGDN, KC_LEFT, KC_DOWN, KC_UP, KC_RGHT, K_TMUX, XXXXXXX,
         //  _______, KC_HOME, KC_END , KC_MINS, KC_EQL , KC_PGDN,                      KC_LEFT, KC_DOWN, KC_UP  , KC_RGHT,  K_TMUX,XXXXXXX ,
         //|--------+--------+--------+--------+--------+--------|                    |--------+--------+--------+--------+--------+--------|
         _______, XXXXXXX, L_CUT, L_CPY, K_PST, KC_SCLN, XXXXXXX, KC_HOME, KC_END, KC_VOLD, KC_VOLU, XXXXXXX,
         //|--------+--------+--------+--------+--------+--------+--------|  |--------+--------+--------+--------+--------+--------+--------|
-        KC_TRNS, KC_TRNS, XXXXXXX, NAV, KC_TRNS, KC_TRNS
+        KC_TRNS, KC_TRNS, K_GROW, NAV, KC_TRNS, KC_TRNS
         //`--------------------------'  `--------------------------'
         ),
 
@@ -222,9 +222,90 @@ uint16_t alt_tab_timer     = 0;     // we will be using them soon.
 // bool is_auto_close_active = false;
 uint16_t auto_close_timer = 0; // we will be using them soon.
 
+// Resize: K_GROW holds Super+R (COSMIC grow mode), adding Shift turns it into shrink mode.
+// Both arrows of the axis are held, so the side that has a neighbour is the one that moves.
+// They must stay down: COSMIC's step grows from 12 to 20 px only until a key is released.
+#define RSZ_COSMIC_DELAY 200 // ms before COSMIC repeats a held arrow
+static bool     rsz_on   = false;
+static uint16_t rsz_key  = KC_NO; // the direction key held now
+static bool     rsz_vert = false;
+static uint16_t rsz_timer;
+
+static void rsz_start(void) {
+    register_code(rsz_vert ? KC_DOWN : KC_RGHT);
+    register_code(rsz_vert ? KC_UP : KC_LEFT);
+    rsz_timer = timer_read();
+}
+
+static void rsz_stop(void) {
+    if (rsz_key == KC_NO) return;
+    rsz_key = KC_NO;
+    unregister_code(rsz_vert ? KC_UP : KC_LEFT);
+    unregister_code(rsz_vert ? KC_DOWN : KC_RGHT);
+    // COSMIC ends a floating window's resize only if the released arrow was the last one
+    // to act. After repeats that is unknown, so finish with one clean tap.
+    if (timer_elapsed(rsz_timer) >= RSZ_COSMIC_DELAY) tap_code(rsz_vert ? KC_UP : KC_LEFT);
+    unregister_code(KC_LSFT);
+}
+
+// returns false if the key was used for resizing
+static bool process_resize(uint16_t keycode, keyrecord_t *record) {
+    if (keycode == K_GROW) {
+        if (record->event.pressed) {
+            register_code(KC_LGUI);
+            register_code(KC_R);
+            rsz_on = true;
+        } else {
+            rsz_on = false;
+            rsz_stop();
+            unregister_code(KC_R);
+            unregister_code(KC_LGUI);
+        }
+        return false;
+    }
+
+    if (!record->event.pressed) {
+        if (keycode != rsz_key || rsz_key == KC_NO) return true;
+        rsz_stop();
+        return false;
+    }
+    if (!rsz_on) return true;
+
+    bool shrink, vert;
+    switch (keycode) {
+        case KC_RGHT:
+        case KC_L:
+            shrink = false, vert = false;
+            break;
+        case KC_LEFT:
+        case KC_H:
+            shrink = true, vert = false;
+            break;
+        case KC_UP:
+        case KC_K:
+            shrink = false, vert = true;
+            break;
+        case KC_DOWN:
+        case KC_J:
+            shrink = true, vert = true;
+            break;
+        default:
+            return true;
+    }
+    rsz_stop();
+    if (shrink) register_code(KC_LSFT);
+    rsz_key  = keycode;
+    rsz_vert = vert;
+    rsz_start();
+    return false;
+}
+
 // return false; // Skip all further processing of this key
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     if (!process_layer_lock(keycode, record, LLOCK)) {
+        return false;
+    }
+    if (!process_resize(keycode, record)) {
         return false;
     }
 
@@ -265,6 +346,19 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                 } else {
                     unregister_code(KC_BSPC);
                 }
+            }
+            return false;
+        // Real mods, not LGUI(KC_R): QMK drops weak mods when the arrow is pressed,
+        // and COSMIC leaves resize mode as soon as one of these keys is released.
+        case K_SHRINK:
+            if (record->event.pressed) {
+                register_code(KC_LGUI);
+                register_code(KC_LSFT);
+                register_code(KC_R);
+            } else {
+                unregister_code(KC_R);
+                unregister_code(KC_LSFT);
+                unregister_code(KC_LGUI);
             }
             return false;
         case NUMWORD:
